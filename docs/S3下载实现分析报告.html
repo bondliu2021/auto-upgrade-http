@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>S3 存储下载实现分析报告 · W11Upgrade</title>
+<style>
+  :root{
+    --bg:#0f141b; --panel:#161d27; --panel2:#1c2532; --line:#2a3646;
+    --text:#dfe7f1; --muted:#93a3b8; --accent:#4ea1ff; --green:#3ddc97; --amber:#ffc857; --red:#ff6b6b; --purple:#b58cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.75 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+  .wrap{max-width:1060px;margin:0 auto;padding:36px 24px 80px}
+  header.hero{background:linear-gradient(135deg,#17263a,#131a24 60%);border:1px solid var(--line);border-radius:14px;padding:28px 30px;margin-bottom:26px}
+  header.hero h1{margin:0 0 8px;font-size:26px;letter-spacing:.5px}
+  header.hero .sub{color:var(--muted);font-size:14px}
+  .badges{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+  .badge{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);color:var(--muted)}
+  .badge.ok{color:var(--green);border-color:#1f5a43}
+  .badge.warn{color:var(--amber);border-color:#6b5220}
+  .badge.info{color:var(--accent);border-color:#204a7a}
+  h2{font-size:19px;margin:34px 0 12px;padding-left:12px;border-left:4px solid var(--accent)}
+  h3{font-size:16px;margin:22px 0 8px;color:#cfe0f5}
+  p{margin:8px 0}
+  code{font-family:Consolas,"JetBrains Mono",monospace;font-size:13px;background:#0b1017;border:1px solid #223042;border-radius:4px;padding:1px 5px;color:#a9d4ff}
+  pre{background:#0b1017;border:1px solid #223042;border-radius:10px;padding:14px 16px;overflow:auto;font:13px/1.6 Consolas,"JetBrains Mono",monospace;color:#cddff5}
+  pre .c{color:#6f8199}
+  pre .k{color:#ff9e64}
+  pre .s{color:#9ece6a}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:14px 0}
+  .verdict{background:linear-gradient(135deg,#12281f,#131c22);border:1px solid #1f5a43;border-radius:12px;padding:18px 22px;margin:18px 0}
+  .verdict strong{color:var(--green)}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:#bcd0e8;font-weight:600}
+  tr:nth-child(even) td{background:#131a23}
+  .toc{columns:2;column-gap:28px;font-size:14px}
+  .toc a{color:var(--accent);text-decoration:none}
+  .toc a:hover{text-decoration:underline}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}.toc{columns:1}}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .card h4{margin:0 0 6px;font-size:14px;color:#bcd0e8}
+  .flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0}
+  .flow .step{background:var(--panel2);border:1px solid #2f4360;border-radius:8px;padding:8px 12px;font-size:13px}
+  .flow .arrow{color:var(--accent);font-weight:700}
+  .nice-list{margin:8px 0;padding-left:20px}
+  .nice-list li{margin:5px 0}
+  .muted{color:var(--muted)}
+  .tag{display:inline-block;font-size:11px;padding:0 7px;border-radius:4px;background:#223042;color:#9fc6f0;margin-right:6px}
+  .note{background:#2a2115;border:1px solid #6b5220;border-radius:10px;padding:12px 16px;color:#f0d9a8;font-size:14px;margin:12px 0}
+  footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--line);padding-top:14px}
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;font-size:14px}
+  .kv div:nth-child(odd){color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>S3 / MinIO 存储下载实现分析报告</h1>
+  <div class="sub">项目 <code>W11Upgrade</code>（Rust / eframe 桌面升级客户端） · 分析对象：<code>src/net.rs</code>、<code>src/worker.rs</code>、<code>src/config.rs</code>、<code>Cargo.toml</code></div>
+  <div class="badges">
+    <span class="badge ok">未引入 AWS SDK / MinIO SDK</span>
+    <span class="badge info">ureq 轻量 HTTP</span>
+    <span class="badge info">手写 AWS SigV4</span>
+    <span class="badge info">ListObjectsV2 + GET Object (Range)</span>
+    <span class="badge warn">标准 S3 REST API（MinIO 兼容）</span>
+  </div>
+</header>
+
+<div class="verdict">
+  <strong>核心结论：</strong>该项目的 S3 下载<strong>不是</strong>通过 MinIO 私有 API，也<strong>没有</strong>使用 <code>aws-sdk-s3</code> / <code>minio</code> / <code>rusoto</code> 等任何 S3 SDK。
+  它是<strong>直接使用 <code>ureq</code> 发标准 Amazon S3 REST API（MinIO 兼容的 S3 HTTP 协议）</strong>：列表走 <code>GET /?list-type=2&amp;delimiter=/&amp;max-keys=1000&amp;prefix=...</code>（ListObjectsV2），
+  下载走 <code>GET /&lt;bucket&gt;/&lt;key&gt;</code>（GET Object，可带 <code>Range: bytes=offset-</code> 实现断点续传），
+  并在应用内<strong>从零手写了 AWS Signature Version 4 签名算法</strong>（<code>hmac_sha256</code> + <code>sha2</code> + <code>hex</code>）。
+  因此它对 MinIO、AWS S3、以及其它 S3 兼容对象存储（Ceph RGW、阿里云 OSS S3 协议等）通用，配置中默认值即为 MinIO（HTTP:9000 + Path-style）。
+</div>
+
+<div class="panel">
+  <h3 style="margin-top:0">目录</h3>
+  <div class="toc">
+    <div>1. <a href="#s1">技术选型与依赖证据</a></div>
+    <div>2. <a href="#s2">整体架构与调用链</a></div>
+    <div>3. <a href="#s3">请求协议细节（列表 / 下载 / 校验）</a></div>
+    <div>4. <a href="#s4">SigV4 签名实现</a></div>
+    <div>5. <a href="#s5">寻址方式与 URL 构造</a></div>
+    <div>6. <a href="#s6">下载可靠性机制</a></div>
+    <div>7. <a href="#s7">配置项与默认值</a></div>
+    <div>8. <a href="#s8">测试与验证覆盖</a></div>
+    <div>9. <a href="#s9">与 MinIO 的关系 / 兼容性评估</a></div>
+    <div>10. <a href="#s10">观察到的限制与风险</a></div>
+  </div>
+</div>
+
+<h2 id="s1">1. 技术选型与依赖证据</h2>
+<p><code>Cargo.toml</code> 中与网络/S3 相关的依赖只有以下这些，<strong>不存在任何 S3 SDK crate</strong>（<code>Cargo.lock</code> 中亦搜索不到 <code>aws-sdk-*</code>、<code>aws-smithy-*</code>、<code>minio</code>、<code>rusoto</code>、<code>hmac</code> 等包）：</p>
+<table>
+  <tr><th>依赖</th><th>版本</th><th>在 S3 下载中的作用</th></tr>
+  <tr><td><code>ureq</code>（features: tls, gzip）</td><td>2.12</td><td>同步阻塞式 HTTP 客户端，负责发起所有 S3 REST 请求（GET/HEAD、Range、代理、超时）</td></tr>
+  <tr><td><code>rustls</code> + <code>rustls-pki-types</code> + <code>webpki-roots</code></td><td>0.23 / 1 / 0.26</td><td>HTTPS 传输层；支持加载自定义 CA（<code>caFile</code>）以适配 MinIO 自签名证书</td></tr>
+  <tr><td><code>sha2</code> + <code>hex</code></td><td>0.10 / 0.4</td><td>手写 SigV4：SHA-256 摘要、HMAC-SHA256（<code>hmac_sha256</code> 自实现）；同时用于文件 SHA-256 校验</td></tr>
+  <tr><td><code>roxmltree</code></td><td>0.21</td><td>解析 ListObjectsV2 返回的 XML（<code>parse_s3_listing</code>）</td></tr>
+  <tr><td><code>base64</code></td><td>0.22</td><td>WebDAV Basic 认证与自定义 CA 的 PEM 解码（S3 路径不用 Basic）</td></tr>
+  <tr><td><code>flume</code>、<code>regex</code>、<code>serde</code> 等</td><td>—</td><td>线程通道、HTML 列表回退、配置序列化（S3 主路径不依赖）</td></tr>
+</table>
+<p class="muted">结论：网络层是「<strong>自研极简 S3 客户端</strong>」，约 300 行核心代码全部集中在 <code>src/net.rs</code> 的 <code>// ===== S3 / MinIO（ListObjectsV2 + SigV4）=====</code> 区块（第 215–439 行、842–945 行）。</p>
+
+<h2 id="s2">2. 整体架构与调用链</h2>
+<div class="panel">
+  <div class="flow">
+    <span class="step">配置 <code>Config.server_type == "s3"</code></span><span class="arrow">→</span>
+    <span class="step"><code>worker.rs</code> 后台同步线程</span><span class="arrow">→</span>
+    <span class="step"><code>Http::fetch_listing()</code></span><span class="arrow">→</span>
+    <span class="step"><code>fetch_s3_listing()</code>（ListObjectsV2 分页）</span>
+  </div>
+  <div class="flow">
+    <span class="step">生成下载计划 plan</span><span class="arrow">→</span>
+    <span class="step">N 个并发下载线程（1–4）</span><span class="arrow">→</span>
+    <span class="step"><code>Http::download_to()</code></span><span class="arrow">→</span>
+    <span class="step"><code>s3_download_to()</code>（SigV4 GET + Range）</span><span class="arrow">→</span>
+    <span class="step"><code>write_body()</code> 流式落盘 <code>.part</code></span>
+  </div>
+</div>
+<ul class="nice-list">
+  <li><strong>列表阶段</strong>：<code>Http::fetch_listing()</code>（net.rs:165）一进入即判断 <code>if self.cfg.is_s3() { return self.fetch_s3_listing(); }</code>（net.rs:166-168），完全绕过 WebDAV 的 PROPFIND/HTML 分支。</li>
+  <li><strong>下载阶段</strong>：<code>Http::download_to()</code>（net.rs:798）同样先判断 S3，分派到 <code>s3_download_to()</code>（net.rs:807-809）。</li>
+  <li><strong>并发与重试</strong>：由 <code>src/worker.rs</code> 统一调度（<code>std::thread::scope</code> + 共享任务队列），S3 与 WebDAV 共用同一套重试/断点/校验框架。</li>
+  <li><strong>认证分层</strong>：<code>Http::auth()</code>（net.rs:157）对 S3 明确跳过 Basic Auth（<code>if self.cfg.auth &amp;&amp; !self.cfg.is_s3()</code>），S3 的认证完全由每次请求的 <code>Authorization: AWS4-HMAC-SHA256 ...</code> 头承担。</li>
+</ul>
+
+<h2 id="s3">3. 请求协议细节（列表 / 下载 / 校验）</h2>
+
+<h3>3.1 文件列表：ListObjectsV2（GET ?list-type=2）</h3>
+<p>实现位于 <code>fetch_s3_listing()</code>（net.rs:316-362），关键查询参数：</p>
+<pre><span class="k">GET</span> /&lt;bucket&gt;?list-type=2&amp;delimiter=%2F&amp;max-keys=1000&amp;prefix=packages%2F
+<span class="c">// 分页时追加：&amp;continuation-token=&lt;NextContinuationToken&gt;</span>
+<span class="c">// 桶级操作 key=None → canonical_uri 为 "/&lt;bucket&gt;"（path-style）</span></pre>
+<ul class="nice-list">
+  <li>仅列「当前目录直属文件」：固定 <code>delimiter=/</code>，因此子目录只出现在 <code>CommonPrefixes</code> 中，不被当作文件下载。</li>
+  <li>分页：读取 XML 中 <code>&lt;IsTruncated&gt;</code> 与 <code>&lt;NextContinuationToken&gt;</code>，最多翻 10 页、最多收集 2000 个文件（net.rs:319、341-358），并做 <code>HashSet</code> 去重、token 防循环。</li>
+  <li>响应上限 5 MB（<code>read_limited(resp, 5*1024*1024)</code>），XML 由 <code>roxmltree</code> 解析（<code>parse_s3_listing</code>，net.rs:364-408）。</li>
+  <li>从每个 <code>&lt;Contents&gt;</code> 提取 <code>Key</code>、<code>Size</code>、<code>LastModified</code>；<code>href</code> 存的是完整对象 Key（如 <code>packages/PL01.msi</code>），<code>name</code> 为末段文件名。S3 列表自带 size/mtime，所以 S3 路径<strong>不需要</strong>再走 <code>fill_metadata()</code> 的 HEAD 探测（HEAD 路径无 SigV4 签名，仅 WebDAV 分支使用）。</li>
+  <li>安全过滤：丢弃 <code>..</code>、<code>\</code>、<code>\0</code>、非法文件名、以及排除项（<code>.sha256</code> 等，<code>is_excluded</code>）。</li>
+  <li>空结果返回业务错误 404：<span class="muted">“存储桶中未找到更新文件，请检查存储桶、路径前缀与访问权限”</span>（net.rs:347-353）。</li>
+</ul>
+
+<h3>3.2 文件下载：GetObject + Range（net.rs:449-473）</h3>
+<pre><span class="k">GET</span> /&lt;bucket&gt;/&lt;url-encoded key&gt;
+Host: &lt;authority&gt;
+x-amz-date: 20251217T083000Z
+x-amz-content-sha256: e3b0c442...b855   <span class="c">// 空请求体 SHA-256</span>
+Authorization: AWS4-HMAC-SHA256 Credential=AK.../20251217/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=...
+Accept-Encoding: identity
+Cache-Control: no-cache
+<span class="c">// 断点续传时追加（并参与签名）：</span>
+range: bytes=1024-</pre>
+<ul class="nice-list">
+  <li>只支持 GET（<code>s3_get</code> 固定 <code>"GET"</code>），不涉及 PUT / 分片上传（本程序是纯下载端）。</li>
+  <li>状态码处理：<code>200</code>/<code>206</code> 正常；<code>416</code> 返回哨兵值 <code>u64::MAX</code>，交给 worker 判断「已完成或重下」；其余映射为中文错误（401/403 认证失败、404 桶/前缀不存在、5xx 服务不可用等，见 <code>map_s3_status</code>，net.rs:410-425）。</li>
+  <li>写入：<code>write_body()</code>（net.rs:475-526）以 64 KiB 缓冲流式读取；仅当 <code>206 &amp;&amp; offset &gt; 0</code> 时以 append 模式续写 <code>.part</code>，否则截断重写；期间响应取消/暂停/限速（<code>Throttle</code>）。</li>
+</ul>
+
+<h3>3.3 哈希校验 sidecar（net.rs:427-445，worker.rs:555-574）</h3>
+<ul class="nice-list">
+  <li>当 <code>verify</code> 开启时，对每个对象尝试签名 GET <code>&lt;key&gt;.sha256</code>，即例如 <code>packages/PL01.msi.sha256</code>（走同一 <code>s3_get_text</code> → <code>s3_get</code>）。</li>
+  <li>解析首个 64 位十六进制串与本地文件 <code>sync::sha256_file</code> 结果比对；404 或无法解析则跳过校验（宽松策略）。</li>
+</ul>
+
+<h2 id="s4">4. SigV4 签名实现（手写）</h2>
+<p>位置：<code>s3_authorization()</code>（net.rs:905-944）、<code>hmac_sha256()</code>（net.rs:852-879）、<code>aws_encode()</code>（net.rs:881-892）、<code>canonical_query()</code>（net.rs:894-902）。流程完全遵循 AWS SigV4 规范：</p>
+<ol class="nice-list">
+  <li><strong>Canonical Request</strong>：<code>GET\n&lt;canonical_uri&gt;\n&lt;canonical_query&gt;\n&lt;canonical_headers&gt;\n&lt;signed_headers&gt;\n&lt;payload_hash&gt;</code>；payload 哈希固定为空体 SHA-256 常量 <code>S3_EMPTY_SHA256</code>（对 GET/HEAD 正确）。</li>
+  <li><strong>签名头集合</strong>：始终包含 <code>host</code>、<code>x-amz-content-sha256</code>、<code>x-amz-date</code>；额外传入的头（如 <code>range</code>）以小写名参与排序与签名——范围续传请求的签名是正确的。</li>
+  <li><strong>Canonical Query</strong>：对参数名和值做 RFC3986 编码（仅保留 <code>A-Z a-z 0-9 - _ . ~</code>，空格为 <code>%20</code>，斜杠编码为 <code>%2F</code>）后按键值字典序排序再拼接。</li>
+  <li><strong>StringToSign</strong>：<code>AWS4-HMAC-SHA256\n{amz_date}\n{date}/{region}/s3/aws4_request\n{sha256(canonical_request)}</code>。</li>
+  <li><strong>派生密钥</strong>：<code>kDate = HMAC("AWS4"+secret, date)</code> → <code>kRegion</code> → <code>kService="s3"</code> → <code>kSigning="aws4_request"</code>，最终 HMAC 得 signature 并拼装 Authorization 头。</li>
+  <li>时间戳来自 <code>util::now_unix()</code>（UTC，<code>%Y%m%dT%H%M%SZ</code>）；region 为空时默认 <code>us-east-1</code>（MinIO 默认）。</li>
+  <li>未实现：Session Token（<code>x-amz-security-token</code>）、Presigned URL、POST 表单签名、分片上传签名。</li>
+</ol>
+
+<h2 id="s5">5. 寻址方式与 URL 构造</h2>
+<table>
+  <tr><th>配置 <code>path_style</code></th><th>Host（authority）</th><th>Canonical URI（key=packages/a.msi）</th><th>说明</th></tr>
+  <tr><td><code>true</code>（默认，MinIO 推荐）</td><td><code>host:port</code>（如 <code>10.0.3.190:9000</code>）</td><td><code>/&lt;bucket&gt;/packages/a.msi</code></td><td>Path-style：<code>http://host:9000/w11updates/packages/a.msi</code></td></tr>
+  <tr><td><code>false</code></td><td><code>&lt;bucket&gt;.host:port</code>（如 <code>w11updates.10.0.3.190:9000</code>）</td><td><code>/packages/a.msi</code></td><td>Virtual-hosted-style；桶级列表时 URI 为 <code>/</code></td></tr>
+</table>
+<ul class="nice-list">
+  <li><code>s3_authority()</code>（net.rs:227-243）对默认端口做了省略处理（http:80 / https:443 不进 Host），与 ureq 实际发出 Host 保持一致，避免签名不一致。</li>
+  <li>Key 逐字节 RFC3986 编码（保留 <code>/</code>），支持中文与空格文件名（测试中有 <code>packages/PL01 msi 中文.dat</code>）。</li>
+  <li><code>s3_prefix()</code>（net.rs:245-256）：前缀去首斜杠，非空自动补尾斜杠，保证只列目标目录直属对象。</li>
+  <li>URL 直接由 canonical query/uri 拼出（<code>s3_url</code>，net.rs:275-283），即线上请求的 query 与签名串一致。</li>
+</ul>
+
+<h2 id="s6">6. 下载可靠性机制（S3 与通用worker协作）</h2>
+<div class="grid2">
+  <div class="card"><h4>断点续传</h4>若 <code>.part</code> 已存在则从文件长度 offset 发起 <code>Range: bytes=offset-</code> 签名 GET；服务端 206 时追加写入。若已超过期望大小则删除重下。416 视为「已完成或需重下」由 worker 判定。</div>
+  <div class="card"><h4>失败重试</h4><code>worker.rs</code> 按 <code>cfg.retry + 1</code> 次重试，间隔 400ms；大小不一致（<code>got != f.size</code>）会删 part 重下。</div>
+  <div class="card"><h4>完整性校验</h4>下载后按 <code>size</code> 比对 + 可选 SHA-256 sidecar（<code>&lt;key&gt;.sha256</code>，同样走 SigV4 签名 GET）校验，失败删除重下。</div>
+  <div class="card"><h4>并发与限速</h4>下载线程数 <code>cfg.parallel.clamp(1,4)</code>；全局令牌桶 <code>Throttle</code> 按 MB/s 限速；支持暂停/取消（<code>Control</code> 原子标志，20ms 轮询）。</div>
+  <div class="card"><h4>TLS / 代理</h4><code>build_agent()</code>（net.rs:80-140）：rustls + webpki 根证书；支持 <code>caFile</code> 追加自定义 CA（MinIO 自签 HTTPS）；读取 <code>HTTP(S)_PROXY</code> / <code>NO_PROXY</code>；连接超时 10s、读写超时 <code>cfg.timeout</code>。</div>
+  <div class="card"><h4>原子落盘</h4>下载写入 <code>.part</code>，完成后 <code>sync::swap_in</code> 原子替换目标文件，并写入 <code>download.log</code>。占用中的文件失败会上报但可下次增量跳过。</div>
+</div>
+
+<h2 id="s7">7. 配置项与默认值（config.rs:16-85）</h2>
+<table>
+  <tr><th>字段</th><th>S3 默认值</th><th>含义</th></tr>
+  <tr><td><code>host</code></td><td><code>minio.contoso.local</code></td><td>服务端点（不含协议与斜杠）</td></tr>
+  <tr><td><code>port</code></td><td><code>9000</code></td><td>MinIO 默认 S3 API 端口</td></tr>
+  <tr><td><code>proto</code></td><td><code>http</code></td><td>S3 仅允许 http/https（校验会拒绝其它协议）</td></tr>
+  <tr><td><code>bucket</code> / <code>prefix</code></td><td><code>w11updates</code> / <code>packages/</code></td><td>桶名 / 桶内前缀</td></tr>
+  <tr><td><code>region</code></td><td><code>us-east-1</code></td><td>SigV4 作用域 region（空则默认 us-east-1）</td></tr>
+  <tr><td><code>access_key</code> / <code>secret_key</code></td><td>空</td><td>S3 凭证（校验必填）</td></tr>
+  <tr><td><code>path_style</code></td><td><code>true</code></td><td>Path-style（MinIO 默认） vs Virtual-hosted-style</td></tr>
+  <tr><td><code>ca_file</code></td><td>空</td><td>自定义 CA（MinIO 自签 HTTPS 场景）</td></tr>
+</table>
+
+<h2 id="s8">8. 测试与验证覆盖</h2>
+<ul class="nice-list">
+  <li><span class="tag">单测</span><code>sigv4_matches_aws_test_vector</code>（net.rs:1064）：用 AWS 官方 GET Object 示例向量校验签名，断言 <code>Signature=f0e8bdb8...</code> 与 <code>SignedHeaders</code>，证明手写 SigV4 与标准一致。</li>
+  <li><span class="tag">单测</span><code>s3_target_path_and_virtual_style</code>：覆盖 Path-style/Virtual-hosted、中文与空格 URL 编码、默认端口省略、prefix 归一化、region 默认值。</li>
+  <li><span class="tag">单测</span><code>parse_s3_listing_items</code>：覆盖 ListObjectsV2 XML 解析、过滤目录/子目录/.sha256、时间与大小解析、分页 token。</li>
+  <li><span class="tag">单测</span><code>s3_sidecar_url_uses_bucket_key</code>：sidecar URL 与坏 XML 错误码。</li>
+  <li><span class="tag">集成</span><code>s3_live_minio_smoke</code>（<code>#[ignore]</code>，net.rs:1173-1225）：通过环境变量 <code>W11_S3_*</code> 连接真实 MinIO，验证列表、整包下载、1024 字节偏移续传后字节完全一致、Range 返回 206 且只返回剩余字节、缺失 sidecar 返回 None；<code>config.rs</code> 中另有 <code>embed_s3_config_live</code> 实连配置测试。</li>
+</ul>
+
+<h2 id="s9">9. 与 MinIO 的关系 / 兼容性评估</h2>
+<div class="panel">
+  <div class="kv">
+    <div>是否 MinIO 私有 API？</div><div><strong>否。</strong> 使用的是 Amazon S3 标准 REST 协议（ListObjectsV2 / GetObject），MinIO 只是其兼容实现；代码注释写「S3 / MinIO」是因其默认配置面向 MinIO。</div>
+    <div>是否使用了 SDK？</div><div><strong>否。</strong> 无 aws-sdk-s3 / minio / rusoto；只用 ureq 发 HTTP + 自写 SigV4。</div>
+    <div>可否连 AWS S3？</div><div>可以（标准 SigV4 与官方测试向量一致；注意不支持 session token，若用临时凭证 STS 需自行扩展；虚拟主机风格需 DNS 能解析 <code>bucket.host</code>）。</div>
+    <div>能否连其它 S3 兼容存储？</div><div>一般可以（Ceph RGW、Swarm、部分云厂商 S3 兼容端点），只要支持 ListObjectsV2 + SigV4；不支持旧版 ListObjects v1 专有服务。</div>
+    <div>为什么不引 SDK？</div><div>项目体积优化导向（<code>opt-level="s"</code>、LTO、strip），<code>ureq</code>+<code>sha2</code> 已满足只读下载的极小子集需求，避免拉入庞大的 smithy/aws-sdk 依赖树。</div>
+  </div>
+</div>
+
+<h2 id="s10">10. 观察到的限制与风险（供改进参考）</h2>
+<ul class="nice-list">
+  <li><strong>仅 GET/HEAD 语义</strong>：<code>s3_get()</code> 固定方法为 GET；没有 PUT/分片上传/删除，符合纯下载客户端定位。</li>
+  <li><strong>无临时凭证支持</strong>：SigV4 不发送 <code>x-amz-security-token</code>，STS/AssumeRole 临时 AK/SK 会认证失败。</li>
+  <li><strong>无 Presigned URL</strong>：所有请求都在本地带 AK/SK 签名，客户端必须持有 Secret Key。</li>
+  <li><strong>列表规模限制</strong>：最多 10 页 / 2000 个对象 / 5 MB XML，且只列 <code>delimiter=/</code> 直属文件；大于 2000 个直属文件会被静默截断。</li>
+  <li><strong>额外请求</strong>：<code>fill_metadata()</code> 的 HEAD 探测未对 S3 做 SigV4；当前 S3 列表已带 size/mtime 故不会被调用，但若未来走 S3 的 <code>fetch_html</code> 回退路径会用到未签名 HEAD/GET，存在 403 风险（现有代码 S3 分支不会进入 HTML 回退）。</li>
+  <li><strong>密钥存储</strong>：<code>secret_key</code> 随配置明文保存（config.rs 持久化），属于该工具既有设计；报告中仅提示安全注意。</li>
+  <li><strong>时间偏差敏感</strong>：SigV4 依赖本机 UTC 时间，客户端时钟偏差过大（&gt;15 分钟）会被 MinIO/S3 拒绝（<code>RequestTimeTooSkewed</code>），当前映射为 403 认证失败提示，排查时需留意。</li>
+  <li><strong>虚拟主机风格 IP 场景</strong>：<code>path_style=false</code> 时 Host 为 <code>bucket.10.0.3.190</code>，纯 IP 端点一般不可用，应保持默认 <code>path_style=true</code>。</li>
+</ul>
+
+<footer>
+  报告基于当前工作目录源码静态分析生成：<code>Cargo.toml</code>、<code>Cargo.lock</code>、<code>src/net.rs</code>、<code>src/worker.rs</code>、<code>src/config.rs</code>。<br>
+  引用的行号对应分析时文件内容，后续代码变更可能导致行号偏移。
+</footer>
+
+</div>
+</body>
+</html>
