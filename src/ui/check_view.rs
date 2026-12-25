@@ -4,7 +4,7 @@ use crate::ui::fonts::{regular, semibold};
 use crate::ui::icons::Icons;
 use crate::ui::palette::Palette;
 use crate::ui::widgets::{self, BtnKind};
-use eframe::egui::{self, Align2, Rounding, Id, Pos2, Rect, Stroke, Ui, Vec2};
+use egui::{self, Align2, Rounding, Id, Pos2, Rect, Stroke, Ui, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CheckAction {

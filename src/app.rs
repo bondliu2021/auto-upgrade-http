@@ -10,8 +10,7 @@ use crate::ui::palette::{Palette, ThemePref};
 use crate::ui::widgets::{self, TitleAction};
 use crate::util;
 use crate::worker::WorkerHandle;
-use eframe::egui::{self, Pos2, Rect, Vec2};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use egui::{self, Pos2, Rect, Vec2};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -79,13 +78,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config, worker: WorkerHandle, mode: Mode, config_only: bool, pre_centered: bool) -> Self {
-        fonts::setup(&cc.egui_ctx);
+    pub fn new(ctx: &egui::Context, hwnd: isize, cfg: Config, worker: WorkerHandle, mode: Mode, config_only: bool, pre_centered: bool) -> Self {
+        fonts::setup(ctx);
         // 主题以 exe 内嵌配置中的默认主题为准（light / dark / system）
         let theme_pref = ThemePref::from_str(cfg.theme.trim());
         let pal = Palette::resolve(theme_pref);
-        apply_egui_theme(&cc.egui_ctx, theme_pref);
-        let icons = Icons::load(&cc.egui_ctx);
+        apply_egui_theme(ctx, theme_pref);
+        let icons = Icons::load(ctx);
         let state = AppState::new();
         let config_ui = ConfigUi::new(cfg.clone());
         let _ = config_only;
@@ -101,7 +100,7 @@ impl App {
             show_theme_menu: false,
             theme_btn_rect: Rect::NOTHING,
             config_ui,
-            hwnd: 0,
+            hwnd,
             window_setup_done: false,
             pending_center: if pre_centered { 0 } else { 2 },
             pending_transition: None,
@@ -264,6 +263,7 @@ impl App {
         ctx.request_repaint();
     }
 
+    #[cfg_attr(not(feature = "review"), allow(dead_code))]
     fn open_config(&mut self, _ctx: &egui::Context) {
         if self.mode == Mode::Config || matches!(self.pending_transition, Some(Transition::OpenConfig)) {
             return;
@@ -333,10 +333,9 @@ impl App {
         }
     }
 
-    fn handle_title_action(&mut self, ctx: &egui::Context, act: TitleAction, _frame: &mut eframe::Frame) {
+    fn handle_title_action(&mut self, ctx: &egui::Context, act: TitleAction) {
         match act {
             TitleAction::None => {}
-            TitleAction::Settings => self.open_config(ctx),
             TitleAction::Theme => self.show_theme_menu = !self.show_theme_menu,
             TitleAction::Minimize => {
                 crate::platform::minimize_window(self.hwnd);
@@ -1046,17 +1045,9 @@ fn apply_egui_theme(ctx: &egui::Context, tp: ThemePref) {
     ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+impl App {
+    pub fn update(&mut self, ctx: &egui::Context) {
         let ctx = ctx.clone();
-        // HWND
-        if self.hwnd == 0 {
-            if let Ok(wh) = frame.window_handle() {
-                if let RawWindowHandle::Win32(h) = wh.as_raw() {
-                    self.hwnd = h.hwnd.get() as isize;
-                }
-            }
-        }
         self.pump_events(&ctx);
         self.update_timers(&ctx);
         #[cfg(feature = "review")]
@@ -1083,11 +1074,11 @@ impl eframe::App for App {
             Mode::Config => "更新设置",
         };
         let pal = self.pal;
-        let tb = widgets::titlebar(ui, win, title, self.mode != Mode::Config, &pal, &self.icons, self.show_theme_menu);
+        let tb = widgets::titlebar(ui, win, title, &pal, &self.icons, self.show_theme_menu);
         self.theme_btn_rect = tb.theme_rect;
-        self.handle_title_action(&ctx, tb.action, frame);
+        self.handle_title_action(&ctx, tb.action);
 
-        // If mode changed during titlebar handling (gear), don't render old view this frame
+        // If mode changed during titlebar handling, don't render old view this frame
         match self.mode {
             Mode::Check => {
                 let act = check_view::render(ui, win, &self.state, &pal, &self.icons);
@@ -1121,7 +1112,7 @@ impl eframe::App for App {
             if !self.window_setup_done {
                 crate::platform::setup_window(self.hwnd);
                 self.window_setup_done = true;
-                // 在窗口首次显示前（eframe 于首帧渲染后 set_visible）强制按当前显示器工作区居中，
+                // 在窗口首次显示前（首帧渲染后 set_visible）强制按当前显示器工作区居中，
                 // 避免系统默认级联位置先显示一帧再跳转
                 let sz = size_for(self.mode);
                 let ppp = ctx.pixels_per_point();
@@ -1141,6 +1132,4 @@ impl eframe::App for App {
         self.apply_transition(&ctx);
         });
     }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {}
 }

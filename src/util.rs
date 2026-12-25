@@ -201,20 +201,20 @@ pub fn html_unescape(s: &str) -> String {
         .replace("&#39;", "'")
 }
 
-pub fn truncate_to_width(ui: &eframe::egui::Ui, text: &str, font: eframe::egui::FontId, max_w: f32) -> String {
+pub fn truncate_to_width(ui: &egui::Ui, text: &str, font: egui::FontId, max_w: f32) -> String {
     if max_w <= 0.0 {
         return String::new();
     }
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), eframe::egui::Color32::WHITE);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), egui::Color32::WHITE);
     if galley.size().x <= max_w {
         return text.to_string();
     }
     let ell = "…";
-    let ell_w = ui.painter().layout_no_wrap(ell.to_string(), font.clone(), eframe::egui::Color32::WHITE).size().x;
+    let ell_w = ui.painter().layout_no_wrap(ell.to_string(), font.clone(), egui::Color32::WHITE).size().x;
     let mut out = String::new();
     for ch in text.chars() {
         let test = format!("{}{}", out, ch);
-        let w = ui.painter().layout_no_wrap(test.clone(), font.clone(), eframe::egui::Color32::WHITE).size().x;
+        let w = ui.painter().layout_no_wrap(test.clone(), font.clone(), egui::Color32::WHITE).size().x;
         if w + ell_w > max_w {
             break;
         }

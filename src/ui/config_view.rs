@@ -3,7 +3,7 @@ use crate::ui::fonts::{mono, regular, semibold};
 use crate::ui::icons::Icons;
 use crate::ui::palette::{mix, Palette};
 use crate::ui::widgets::{self, BtnKind};
-use eframe::egui::{self, Align2, Color32, Rounding, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{self, Align2, Color32, Rounding, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

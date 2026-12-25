@@ -10,7 +10,7 @@ pub mod widgets;
 mod tests {
     use super::*;
     use crate::state::{AppState, FileEntry, FileState, Stage};
-    use eframe::egui::{self, Pos2, Rect, Vec2};
+    use egui::{self, Pos2, Rect, Vec2};
 
     fn click_main(ctx: &egui::Context, pos: Pos2, st: &mut AppState, pal: &palette::Palette, icons: &icons::Icons) -> main_view::MainAction {
         let mut result = main_view::MainAction::None;

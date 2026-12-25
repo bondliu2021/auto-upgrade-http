@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
+use egui::{self, Color32, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
 use std::cell::RefCell;
 use std::collections::HashMap;
 

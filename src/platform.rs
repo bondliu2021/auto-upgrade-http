@@ -394,17 +394,6 @@ pub fn movefile_delay_delete(path: &str) {
     }
 }
 
-pub fn windows_build_number() -> u32 {
-    #[cfg(windows)]
-    {
-        win::windows_build()
-    }
-    #[cfg(not(windows))]
-    {
-        0
-    }
-}
-
 pub fn center_window(hwnd: isize) {
     #[cfg(windows)]
     win::center_window(hwnd);

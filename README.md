@@ -2,9 +2,10 @@
 
 Windows 桌面自动升级程序：从 **WebDAV / HTTP 静态目录 / S3（MinIO）** 拉取更新包，按服务器时间戳与本地下载日志增量比对，支持断点续传、完整性校验与失败重试，更新完成后自动启动目标程序。
 
-- **单文件**：`W11Upgrade.exe` 内嵌图标、中文字体、软件 OpenGL 与全部配置，无安装包、无外部资源文件
-- **零运行库依赖**：仅依赖 Windows 自带系统 DLL，无需 VC++ 运行库 / WebView2
-- **Windows 7 兼容**：在无显卡驱动的 Windows 7 SP1 上也可正常渲染中文界面（内嵌软件 OpenGL 与 Noto Sans SC 字体）
+- **单文件**：`W11Upgrade.exe` 内嵌图标与全部配置，无安装包、无外部资源文件
+- **零第三方运行库**：仅依赖 Windows 自带系统 DLL（Direct3D 11 / DXGI / D3DCompiler），无需 VC++ 运行库 / WebView2 / OpenGL
+- **D3D11 自绘渲染**：自建 winit + egui-winit 事件循环与 Direct3D 11 渲染后端（HLSL 运行时编译），硬件设备不可用时自动回退 WARP 软件光栅器
+- **Windows 7 兼容**：D3D11 渲染路径与系统字体回退，中文优先微软雅黑，缺失时依次回退黑体 / 宋体 / 等线
 - **Windows 11 风格界面**：egui 自绘无边框窗口，浅色 / 深色 / 跟随系统三主题
 
 ## 界面预览
@@ -58,6 +59,7 @@ Windows 桌面自动升级程序：从 **WebDAV / HTTP 静态目录 / S3（MinIO
 - Windows x64
 - [Rust 1.75.0](https://rustup.rs/)（`rust-toolchain.toml` 已固定为 `1.75.0-x86_64-pc-windows-gnu`）
 - MinGW-w64 工具链（`x86_64-pc-windows-gnu` 目标需要；`windres` 用于把图标与版本资源嵌入 exe）
+- 运行环境需提供 `d3d11.dll` 与 `d3dcompiler_47.dll`：Windows 8 及以上自带；Windows 7 需安装 IE11 或平台更新
 
 ### 构建
 
@@ -80,7 +82,7 @@ cargo test --target x86_64-pc-windows-gnu
 
 ## 使用
 
-1. 将 `W11Upgrade.exe` 放到目标程序目录（**目录需可写**：配置保存在 exe 自身；Windows 7 下还会在同目录释放 `opengl32.dll`）。
+1. 将 `W11Upgrade.exe` 放到目标程序目录（**目录需可写**：配置保存在 exe 自身）。
 2. 首次运行打开设置窗并填写更新服务器、下载目录、要运行的程序等，保存后配置即写入 exe：
    ```bash
    W11Upgrade.exe /config
@@ -94,7 +96,7 @@ cargo test --target x86_64-pc-windows-gnu
    ```bash
    W11Upgrade.exe /force
    ```
-5. 程序内检查窗 / 主窗标题栏齿轮按钮可随时进入设置，保存或取消后返回原界面。
+5. 需要修改设置时以 `/config` 参数启动进入设置窗；保存后配置写入 exe，取消则直接关闭窗口。
 
 ### 命令行参数
 
@@ -113,7 +115,6 @@ cargo test --target x86_64-pc-windows-gnu
 | 下载日志 | `<下载目录>\download.log`（UTC ISO8601，`\|` 分隔） |
 | 运行日志（排错） | `%LOCALAPPDATA%\W11Upgrade\logs\upgrade-YYYY-MM-DD.log` |
 | 界面主题镜像 | `%LOCALAPPDATA%\W11Upgrade\ui.json` |
-| Windows 7 软件 OpenGL | 首次启动释放到 exe 同目录 `opengl32.dll` |
 
 ## 更新服务器配置
 
@@ -186,20 +187,22 @@ cargo test --target x86_64-pc-windows-gnu
 
 ## Windows 7 兼容
 
-- **软件 OpenGL 回退**：Windows 7 默认仅提供 GDI Generic OpenGL 1.1，而 `egui_glow` 需要 OpenGL 2.0+。程序内嵌 Mesa 11.2.2 llvmpipe（`opengl32sw.dll`，OpenGL 3.0 / GLSL 1.30），在 Win7（build < 9200）启动时释放到 exe 同目录 `opengl32.dll` 并以子进程重启，Windows 加载器优先从应用目录加载；Win8+ 仅在图形初始化失败时触发同一回退。详见 [assets/README-opengl32sw.md](assets/README-opengl32sw.md)。
-- **内嵌中文字体**：内嵌 Noto Sans SC Regular/Bold（OFL 1.1），中文与全角标点始终使用内嵌字体，拉丁字符优先系统 Segoe UI / Consolas，缺失时由内嵌字体兜底；不依赖 Windows 7 是否安装微软雅黑。详见 [assets/README-fonts.md](assets/README-fonts.md)。
-- **系统 API 兼容**：静态链接 Rust 1.75 标准库，exe 仅导入 Windows 7 自带系统 DLL；Win11 专属窗口属性仅在版本判定后动态调用，DPI / 动效 / 主题读取失败均有降级路径。
+- **Direct3D 11 渲染**：渲染后端为 D3D11，优先创建硬件设备，失败时回退系统自带 WARP 软件光栅器（CPU 渲染）。Windows 7 SP1 需安装 IE11 或平台更新以提供 `d3d11.dll` / `d3dcompiler_47.dll`（HLSL 着色器在启动时编译）。
+- **系统字体回退**：中文优先系统自带微软雅黑（`msyh.ttc` / `msyhbd.ttc`，兼容 `msyh.ttf`），缺失时依次回退黑体、宋体、等线；加载前校验字体确实包含中文字形，避免损坏字体导致启动失败。拉丁字符优先 Segoe UI / Consolas。
+- **系统 API 兼容**：静态链接 Rust 1.75 标准库，exe 仅导入系统 DLL；Win11 专属窗口属性仅在版本判定后动态调用，DPI / 动效 / 主题读取失败均有降级路径。
 
 ## 项目结构
 
 ```
 .
-├── assets/                  # 内嵌资源（图标、PNG 图标、字体、软件 OpenGL）
+├── assets/                  # 内嵌资源（exe 图标、界面 PNG 图标）
 ├── docs/                    # 文档与界面截图
 │   ├── screenshots/
 │   └── S3下载实现分析报告.html
 ├── src/
-│   ├── main.rs              # 入口、Win7 软件 OpenGL 引导、窗口初始化
+│   ├── main.rs              # 入口、配置加载、跳过检查直接运行、panic 日志
+│   ├── runner.rs            # winit 事件循环、egui-winit 输入转发、逐帧渲染
+│   ├── render_d3d11.rs      # Direct3D 11 渲染后端（HLSL、纹理图集、WARP 回退）
 │   ├── app.rs               # 三窗口状态机与切换（检查 480×312 / 主窗 540×660 / 设置 560×720）
 │   ├── config.rs            # 配置模型、校验、exe 尾部内嵌读写与旧配置迁移
 │   ├── net.rs               # HTTP/HTTPS、WebDAV PROPFIND、HTML 回退、S3 SigV4
@@ -220,13 +223,13 @@ cargo test --target x86_64-pc-windows-gnu
 
 - FTP 暂未支持，选择后会给出明确提示。
 - `/silent`、后台定时检查间隔（`interval`）、安装完成后提示重启（`promptReboot`）为预留配置项，当前版本未启用。
-- Windows 7 需要 exe 所在目录可写，且软件渲染使用 CPU（llvmpipe），低配 CPU 帧率低于 GPU 渲染。
+- 主界面标题栏不再提供设置入口，需以 `/config` 参数启动进入设置窗口。
+- 界面渲染依赖 Direct3D 11；缺少 `d3d11.dll` / `d3dcompiler_47.dll` 的系统会提示图形初始化失败。
 - 保存配置需要改写 exe 所在目录文件；目录只读或 exe 被占用时会提示保存失败。
 
 ## 第三方组件与许可
 
-- [Noto Sans SC](https://github.com/notofonts/noto-cjk) — SIL Open Font License 1.1，见 [assets/fonts/OFL.txt](assets/fonts/OFL.txt)
-- Mesa 11.2.2 llvmpipe（`opengl32sw.dll`，Qt 官方预编译包）— 见 [assets/README-opengl32sw.md](assets/README-opengl32sw.md)
-- Rust 依赖（eframe/egui 0.27.2、ureq、rustls、winapi 等）— 见 `Cargo.toml` / `Cargo.lock`
+- Rust 依赖（egui / egui-winit 0.27.2、winit 0.29、windows 0.52、ureq、rustls、winapi 等）— 见 `Cargo.toml` / `Cargo.lock`
+- 界面图标与 exe 图标（`assets/`）为本项目自有资源
 
 本项目基于 [MIT License](LICENSE) 开源。

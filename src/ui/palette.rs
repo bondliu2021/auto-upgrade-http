@@ -1,4 +1,4 @@
-use eframe::egui::Color32;
+use egui::Color32;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8)

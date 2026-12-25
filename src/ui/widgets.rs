@@ -1,7 +1,7 @@
 use crate::ui::fonts::regular;
 use crate::ui::icons::Icons;
 use crate::ui::palette::{Palette, ThemePref};
-use eframe::egui::{
+use egui::{
     self, Align2, Color32, Rounding, CursorIcon, FontId, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2,
 };
 
@@ -88,7 +88,6 @@ pub fn shadow_rect(p: &egui::Painter, rect: Rect, radius: u8, alpha: f32) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TitleAction {
     None,
-    Settings,
     Theme,
     Minimize,
     Close,
@@ -103,7 +102,6 @@ pub fn titlebar(
     ui: &mut Ui,
     win: Rect,
     title: &str,
-    show_gear: bool,
     pal: &Palette,
     icons: &Icons,
     theme_open: bool,
@@ -122,8 +120,7 @@ pub fn titlebar(
     );
     painter.rect_filled(tb_div, Rounding::same(0.0), pal.divider);
     // drag area (excluding caption buttons)
-    let n_btns = if show_gear { 4 } else { 3 };
-    let btns_w = 46.0 * n_btns as f32;
+    let btns_w = 46.0 * 3.0;
     let drag_rect = Rect::from_min_max(bar.min, Pos2::new(bar.right() - btns_w, bar.bottom()));
     let drag_resp = ui.interact(drag_rect, Id::new("titlebar-drag"), Sense::click_and_drag());
     if drag_resp.dragged() {
@@ -170,7 +167,6 @@ pub fn titlebar(
         }
         let tint = if is_close && hovered { Color32::WHITE } else { pal.text2 };
         let (sz, ico) = match icon {
-            "gear" => (16.0, "gear"),
             "sun" | "moon" | "half" => (16.0, icon),
             "minus" => (14.0, "minus"),
             "close" => (12.0, "close"),
@@ -184,13 +180,6 @@ pub fn titlebar(
         (r, resp)
     };
 
-    if show_gear {
-        let (r, resp) = make_btn(ui, "gear", false, "gear");
-        let _ = r;
-        if resp.clicked() {
-            result.action = TitleAction::Settings;
-        }
-    }
     let theme_icon_name = ui.data(|d| d.get_temp::<String>(Id::new("theme-icon-name"))).unwrap_or_else(|| "half".to_string());
     let (tr, tresp) = make_btn(ui, theme_icon_name.as_str(), false, "theme");
     result.theme_rect = tr;
